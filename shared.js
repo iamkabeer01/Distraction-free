@@ -6,9 +6,11 @@ const MAX_ATTEMPTS = 5;
 const TRANSIENT_STATUS = new Set([429, 500, 502, 503, 504]);
 
 // declared in the order the settings screen offers them
-const PROVIDERS = { ollama: 'Ollama Cloud', gemini: 'Google Gemini', openrouter: 'OpenRouter' };
+const PROVIDERS = { typesafe: 'TypeSafe', gemini: 'Google Gemini', openrouter: 'OpenRouter' };
 // hasOwn, not a truthy lookup: a junk value must not resolve through Object.prototype
-const normalizeProvider = (value) => (Object.hasOwn(PROVIDERS, value) ? value : 'gemini');
+// TypeSafe took Ollama Cloud's slot, so a profile saved on Ollama lands there, not on Gemini
+const normalizeProvider = (value) =>
+  value === 'ollama' ? 'typesafe' : Object.hasOwn(PROVIDERS, value) ? value : 'gemini';
 
 const DEFAULT_MODEL = 'gemini-3.6-flash';
 
@@ -28,13 +30,17 @@ const OPENROUTER_MODELS = [
   { id: 'google/gemma-4-26b-a4b-it:free', label: 'Gemma 4 26B (free)' },
 ];
 
-// Ollama Cloud runs the model for you, so the id is a plain model name rather than
-// vendor/model. Same deal as OpenRouter: a shortcut list, not a closed catalogue.
-const OLLAMA_MODELS = [{ id: 'nemotron-3-super', label: 'Nemotron 3 Super' }];
+// TypeSafe's Jev models are classifiers: they answer a yes/no question with a probability
+// instead of generating text. Versioned ids, not jev-latest: that alias moves on release,
+// and TYPESAFE_BLOCK_AT was picked against a version.
+const TYPESAFE_MODELS = [
+  { id: 'jev-1.14.0', label: 'Jev 1.14' },
+  { id: 'jev-1.13.0', label: 'Jev 1.13' },
+];
 
 // the user lists the ids they want; the first is primary and the rest are its fallbacks
 const DEFAULT_OPENROUTER_MODELS = OPENROUTER_MODELS.map((m) => m.id).join('\n');
-const DEFAULT_OLLAMA_MODELS = OLLAMA_MODELS.map((m) => m.id).join('\n');
+const DEFAULT_TYPESAFE_MODELS = TYPESAFE_MODELS.map((m) => m.id).join('\n');
 
 const parseModelList = (raw) => [
   ...new Set(
@@ -61,18 +67,37 @@ const geminiEndpoint = (model) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
-const OLLAMA_ENDPOINT = 'https://ollama.com/v1/chat/completions';
+const TYPESAFE_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';
+
+// Jev returns P(yes). The prompt says an unsure page is allowed, so TypeSafe's own
+// "uncertain" middle band (0.3-0.7) falls on the ALLOW side.
+const TYPESAFE_BLOCK_AT = 0.7;
+const TYPESAFE_QUESTION = '\n\nAnswer yes if this page should be BLOCKED, no if it should be ALLOWED.';
 
 // Pure, so test.js can assert every wire format without a network or a browser.
-// OpenRouter and Ollama Cloud both speak the OpenAI chat shape; Gemini speaks generateContent.
+// OpenRouter speaks the OpenAI chat shape, Gemini speaks generateContent, and TypeSafe
+// takes the page as `state` plus one typed yes/no ("noul") question about it.
 function buildRequest(provider, { model, apiKey, systemPrompt, userText, withThinkingConfig = true }) {
   const name = normalizeProvider(provider);
-  if (name !== 'gemini') {
-    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` };
-    if (name === 'openrouter') headers['X-Title'] = 'Distraction Free'; // shows up in their dashboard
+  if (name === 'typesafe') {
     return {
-      url: name === 'ollama' ? OLLAMA_ENDPOINT : OPENROUTER_ENDPOINT,
-      headers,
+      url: TYPESAFE_ENDPOINT,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: {
+        model,
+        state: userText,
+        questions: { block: { type: 'noul', instructions: systemPrompt + TYPESAFE_QUESTION } },
+      },
+    };
+  }
+  if (name === 'openrouter') {
+    return {
+      url: OPENROUTER_ENDPOINT,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'X-Title': 'Distraction Free', // shows up in their dashboard
+      },
       body: {
         model,
         temperature: 0,
@@ -103,8 +128,14 @@ function buildRequest(provider, { model, apiKey, systemPrompt, userText, withThi
 // A chatty model may mention both words while reasoning, so the LAST one is the answer.
 // Nothing recognisable returns null, which the caller treats as "try the next model".
 function readVerdict(provider, data) {
+  const name = normalizeProvider(provider);
+  if (name === 'typesafe') {
+    const p = data?.answers?.block?.noul;
+    if (typeof p !== 'number' || !Number.isFinite(p)) return null;
+    return p >= TYPESAFE_BLOCK_AT ? 'BLOCK' : 'ALLOW';
+  }
   const raw =
-    normalizeProvider(provider) !== 'gemini'
+    name === 'openrouter'
       ? data?.choices?.[0]?.message?.content || ''
       : (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
   const text = String(raw).toUpperCase();
@@ -115,7 +146,9 @@ function readVerdict(provider, data) {
 }
 
 const finishReasonOf = (provider, data) =>
-  normalizeProvider(provider) !== 'gemini'
+  normalizeProvider(provider) === 'typesafe'
+    ? data?.error?.message || 'no noul answer'
+    : normalizeProvider(provider) === 'openrouter'
     ? data?.choices?.[0]?.finish_reason || data?.error?.message || 'no choices'
     : data?.candidates?.[0]?.finishReason || 'no candidates';
 
@@ -253,3 +286,26 @@ function quotaStep(entry, now, quotaMs, cooldownMs) {
     unblockInMs: blocked ? blockedUntil - now : 0,
   };
 }
+
+/* ── procrastination quota ───────────────────────────────────────────────────
+   One daily budget shared by every page the model blocked twice and the user opened
+   anyway. A page the second look let through was a false block and costs nothing.  */
+const PROCRASTINATION_MINUTES = 45;
+const PROCRASTINATION_MS = PROCRASTINATION_MINUTES * 60000;
+
+// local calendar day, so the budget comes back at midnight wherever the user is
+const dayOf = (now) => new Date(now).toLocaleDateString('en-CA');
+
+// fold the slice since the last tick in, then open a new one only if a forced page is being watched
+function procrastinationStep(entry, now, watching) {
+  const at = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const day = dayOf(now);
+  const same = entry?.day === day; // a new day starts from nothing
+  let usedMs = same ? at(entry.usedMs) : 0;
+  const since = same ? at(entry.since) : 0;
+  if (since) usedMs += Math.min(now - since, MAX_SLICE_MS);
+  return { day, usedMs, since: watching ? now : 0 };
+}
+
+const procrastinationSpent = (entry, now) =>
+  entry?.day === dayOf(now) && Number(entry.usedMs) >= PROCRASTINATION_MS;

@@ -9,16 +9,18 @@ const {
   fenceSafe, cacheKeyFor, parseSkipHosts, hostIsSkipped, geminiEndpoint, isRestrictedUrl,
   modelOrder, parseModelList, buildRequest, readVerdict, normalizeProvider,
   GEMINI_MODELS, DEFAULT_MODEL, DEFAULT_OPENROUTER_MODELS, OPENROUTER_MODELS,
-  OLLAMA_MODELS, DEFAULT_OLLAMA_MODELS, PROVIDERS,
+  TYPESAFE_MODELS, DEFAULT_TYPESAFE_MODELS, TYPESAFE_BLOCK_AT, PROVIDERS,
   quotaStep, timedHostFor, MAX_SLICE_MS, BUILT_IN_TIMED_HOSTS, timedHostList, extraTimedHosts,
   cappedMinutes, QUOTA_LIMIT_MINUTES, COOLDOWN_MINUTES, DEFAULT_QUOTA_MINUTES,
+  procrastinationStep, procrastinationSpent, PROCRASTINATION_MS,
 } = new Function(`${src}; return {
   fenceSafe, cacheKeyFor, parseSkipHosts, hostIsSkipped, geminiEndpoint, isRestrictedUrl,
   modelOrder, parseModelList, buildRequest, readVerdict, normalizeProvider,
   GEMINI_MODELS, DEFAULT_MODEL, DEFAULT_OPENROUTER_MODELS, OPENROUTER_MODELS,
-  OLLAMA_MODELS, DEFAULT_OLLAMA_MODELS, PROVIDERS,
+  TYPESAFE_MODELS, DEFAULT_TYPESAFE_MODELS, TYPESAFE_BLOCK_AT, PROVIDERS,
   quotaStep, timedHostFor, MAX_SLICE_MS, BUILT_IN_TIMED_HOSTS, timedHostList, extraTimedHosts,
   cappedMinutes, QUOTA_LIMIT_MINUTES, COOLDOWN_MINUTES, DEFAULT_QUOTA_MINUTES,
+  procrastinationStep, procrastinationSpent, PROCRASTINATION_MS,
 };`)();
 
 // a page must not be able to close the fence and have its own text read as instructions
@@ -72,14 +74,15 @@ assert.ok(!isRestrictedUrl(''));
 /* ── providers ── */
 
 assert.strictEqual(normalizeProvider('openrouter'), 'openrouter');
-assert.strictEqual(normalizeProvider('ollama'), 'ollama');
+assert.strictEqual(normalizeProvider('typesafe'), 'typesafe');
+assert.strictEqual(normalizeProvider('ollama'), 'typesafe', 'an Ollama profile moves to its replacement');
 assert.strictEqual(normalizeProvider(undefined), 'gemini', 'anything unknown falls back to gemini');
 assert.strictEqual(normalizeProvider('nonsense'), 'gemini');
 // a lookup on the prototype chain must not pass for a provider
 assert.strictEqual(normalizeProvider('constructor'), 'gemini');
 assert.deepStrictEqual(
   Object.keys(PROVIDERS),
-  ['ollama', 'gemini', 'openrouter'],
+  ['typesafe', 'gemini', 'openrouter'],
   'the settings screen offers them in this order'
 );
 
@@ -123,29 +126,41 @@ assert.deepStrictEqual(modelOrder('openrouter', 'vendor/new:free', DEFAULT_OPENR
   ...OPENROUTER_MODELS.map((m) => m.id),
 ]);
 
-/* ── ollama cloud ── */
+/* ── typesafe ── */
 
-// it runs the model for you, so an id is a bare name - a vendor/model id is OpenRouter's shape
-assert.ok(OLLAMA_MODELS.every((m) => !m.id.includes('/')));
-assert.strictEqual(parseModelList(DEFAULT_OLLAMA_MODELS)[0], 'nemotron-3-super', 'the shipped default');
+assert.strictEqual(parseModelList(DEFAULT_TYPESAFE_MODELS)[0], 'jev-1.14.0', 'the shipped default');
+assert.ok(TYPESAFE_MODELS.every((m) => /^jev-\d+\.\d+\.\d+$/.test(m.id)), 'versioned ids, never a moving alias');
 assert.deepStrictEqual(
-  modelOrder('ollama', 'qwen3-coder', 'qwen3-coder\nnemotron-3-super'),
-  ['qwen3-coder', 'nemotron-3-super'],
+  modelOrder('typesafe', 'jev-1.13.0', DEFAULT_TYPESAFE_MODELS),
+  ['jev-1.13.0', 'jev-1.14.0'],
   'the chosen model leads and the rest are its fallbacks, same as OpenRouter'
 );
 
-// it speaks the OpenAI chat shape, so only the endpoint and the headers differ
-const oll = buildRequest('ollama', { ...{ model: 'nemotron-3-super', apiKey: 'secret', systemPrompt: 'SYS', userText: 'USER' } });
-assert.strictEqual(oll.url, 'https://ollama.com/v1/chat/completions');
-assert.strictEqual(oll.headers.Authorization, 'Bearer secret');
-assert.strictEqual(oll.headers['X-Title'], undefined, 'that header is an OpenRouter courtesy, not a standard');
-assert.deepStrictEqual(oll.body.messages, [
-  { role: 'system', content: 'SYS' },
-  { role: 'user', content: 'USER' },
-]);
-assert.ok(!oll.url.includes('secret'));
-assert.strictEqual(readVerdict('ollama', { choices: [{ message: { content: 'ALLOW' } }] }), 'ALLOW');
-assert.strictEqual(readVerdict('ollama', {}), null);
+// not a chat: the page is the state, and the prompt becomes one yes/no question about it
+const ts = buildRequest('typesafe', { model: 'jev-1.14.0', apiKey: 'secret', systemPrompt: 'SYS', userText: 'USER' });
+assert.strictEqual(ts.url, 'https://api.typesafe.ai/v1/systemone');
+assert.strictEqual(ts.headers.Authorization, 'Bearer secret');
+assert.strictEqual(ts.body.model, 'jev-1.14.0');
+assert.strictEqual(ts.body.state, 'USER');
+assert.strictEqual(ts.body.questions.block.type, 'noul');
+assert.ok(ts.body.questions.block.instructions.startsWith('SYS'));
+assert.ok(/yes.*BLOCKED/.test(ts.body.questions.block.instructions), 'high must mean block');
+assert.strictEqual(ts.body.messages, undefined);
+assert.ok(!ts.url.includes('secret'));
+
+// the answer is P(yes); the unsure middle allows, per the prompt's own rule
+const noul = (p) => ({ model: 'jev-1.14.0', answers: { block: { type: 'noul', noul: p } } });
+assert.strictEqual(readVerdict('typesafe', noul(0.95)), 'BLOCK');
+assert.strictEqual(readVerdict('typesafe', noul(TYPESAFE_BLOCK_AT)), 'BLOCK');
+assert.strictEqual(readVerdict('typesafe', noul(0.5)), 'ALLOW', 'uncertain is not a block');
+assert.strictEqual(readVerdict('typesafe', noul(0.02)), 'ALLOW');
+assert.strictEqual(readVerdict('typesafe', noul('0.9')), null, 'a string is not a probability');
+assert.strictEqual(readVerdict('typesafe', {}), null);
+assert.strictEqual(
+  readVerdict('typesafe', { choices: [{ message: { content: 'BLOCK' } }] }),
+  null,
+  'a chat reply is not a TypeSafe answer'
+);
 
 // the two wire formats are genuinely different, and neither leaks the key into the URL
 const common = { model: 'm/x:free', apiKey: 'secret', systemPrompt: 'SYS', userText: 'USER' };
@@ -317,6 +332,24 @@ for (const junk of [undefined, {}, { usedMs: 'lots', blockedUntil: 'never', sinc
 // a site nobody is looking at keeps what is left of its budget
 const parked = quotaStep({ usedMs: 60000, blockedUntil: 0, since: 0 }, t + COOL, QUOTA, COOL);
 assert.strictEqual(parked.remainingMs, QUOTA - 60000);
+
+// the procrastination budget: only watched slices count, it runs out at 45 minutes,
+// stays spent for the rest of the day, and midnight starts it from nothing
+{
+  const day0 = new Date(2026, 11, 4, 9).getTime();
+  let p = procrastinationStep(undefined, day0, true);
+  for (let at = day0 + 30000; at <= day0 + PROCRASTINATION_MS; at += 30000) p = procrastinationStep(p, at, true);
+  assert.strictEqual(p.usedMs, PROCRASTINATION_MS);
+  assert.ok(procrastinationSpent(p, day0 + PROCRASTINATION_MS));
+  const idle = procrastinationStep({ ...p, usedMs: 0, since: 0 }, day0 + 1e6, false);
+  assert.strictEqual(idle.usedMs, 0, 'time not spent on a forced page is free');
+  assert.strictEqual(PROCRASTINATION_MS, 45 * 60000);
+  assert.ok(procrastinationSpent(p, new Date(2026, 11, 4, 23, 59, 59).getTime()), 'spent until midnight');
+  const tomorrow = new Date(2026, 11, 5, 0, 0, 0).getTime();
+  assert.ok(!procrastinationSpent(p, tomorrow), 'yesterday spend must not carry over');
+  assert.strictEqual(procrastinationStep(p, tomorrow, false).usedMs, 0);
+  assert.ok(!procrastinationSpent({ day: p.day, usedMs: 'lots' }, day0), 'junk is not a spent budget');
+}
 
 /* ── background.js, actually driven ───────────────────────────────────
    The ledger maths above was right while the shipped build still let Instagram run

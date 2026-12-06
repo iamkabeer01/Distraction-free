@@ -64,6 +64,17 @@
 
     <figure class="meter-figure">
       <figcaption class="meter-caption">
+        Procrastination budget
+        <span class="meter-hint" id="budgetHint">0 of 45 min used</span>
+      </figcaption>
+      <div class="meter" role="progressbar" id="budgetMeter" aria-label="Procrastination budget used today"
+           aria-valuemin="0" aria-valuemax="45" aria-valuenow="0">
+        <span class="meter-seg seg-critical" id="budgetUsed"></span>
+      </div>
+    </figure>
+
+    <figure class="meter-figure">
+      <figcaption class="meter-caption">
         Share of checked tabs
         <span class="meter-hint" id="meterHint">nothing checked yet</span>
       </figcaption>
@@ -119,29 +130,29 @@
     <div class="field">
       <span class="field-title" id="providerLabel">Provider</span>
       <div class="segmented" role="radiogroup" aria-labelledby="providerLabel">
-        <button type="button" class="seg" role="radio" aria-checked="false" data-provider="ollama">Ollama Cloud</button>
+        <button type="button" class="seg" role="radio" aria-checked="false" data-provider="typesafe">TypeSafe</button>
         <button type="button" class="seg is-active" role="radio" aria-checked="true" data-provider="gemini">Google Gemini</button>
         <button type="button" class="seg" role="radio" aria-checked="false" data-provider="openrouter">OpenRouter</button>
       </div>
     </div>
 
-    <div data-for="ollama" hidden>
+    <div data-for="typesafe" hidden>
       <div class="field">
         <div class="field-head">
-          <label for="ollamaApiKey">Ollama Cloud API key</label>
-          <button type="button" class="link-btn" data-reveal="ollamaApiKey" aria-pressed="false">Show</button>
+          <label for="typesafeApiKey">TypeSafe API key</label>
+          <button type="button" class="link-btn" data-reveal="typesafeApiKey" aria-pressed="false">Show</button>
         </div>
-        <input type="password" id="ollamaApiKey" placeholder="Your ollama.com key" autocomplete="off" spellcheck="false">
-        <p class="help">Stored locally in this browser profile. Never sent anywhere but ollama.com.</p>
+        <input type="password" id="typesafeApiKey" placeholder="From console.typesafe.ai/keys" autocomplete="off" spellcheck="false">
+        <p class="help">Stored locally in this browser profile. Never sent anywhere but api.typesafe.ai.</p>
       </div>
 
       <div class="field">
         <div class="field-head">
-          <label for="ollamaModel">Ollama Cloud model</label>
-          <span class="counter" id="ollamaCount">1 model</span>
+          <label for="typesafeModel">TypeSafe model</label>
+          <span class="counter" id="typesafeCount">1 model</span>
         </div>
-        <select id="ollamaModel"></select>
-        <p class="help">This model routes every check. If it is busy or unavailable, the others you added answer instead, automatically.</p>
+        <select id="typesafeModel"></select>
+        <p class="help">Jev is a classifier: it answers yes or no to "should this page be blocked?", so checks are fast and cheap. If this model is busy, the others you added answer instead, automatically.</p>
       </div>
     </div>
 

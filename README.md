@@ -62,13 +62,12 @@ Nothing works until you add a key, so:
 
 Distraction Free brings no AI of its own. You plug in your own key, and it talks to nothing else. Pick **one** provider — whichever you save is the one that gets used.
 
-### Option A — Ollama Cloud *(frontier open models, run for you)*
+### Option A — TypeSafe *(a classifier, not a chatbot)*
 
-1. Go to **[ollama.com](https://ollama.com)** and sign in.
-2. Create an API key from your account settings.
-3. In the extension: **Settings → Ollama Cloud**, paste, **Save settings**.
+1. Go to **[console.typesafe.ai/keys](https://console.typesafe.ai/keys)** and create a key.
+2. In the extension: **Settings → TypeSafe**, paste, **Save settings**.
 
-Ships with **Nemotron 3 Super** selected. Ollama ids are plain model names — no `vendor/` prefix — and you can add any other from [ollama.com/library](https://ollama.com/library).
+Ships with **Jev 1.14** selected and Jev 1.13 as its fallback. Jev doesn't write a reply. It answers one yes/no question, "should this page be blocked?", with a probability. The extension blocks only at 0.7 or above, so a page it's unsure about stays open. Output tokens are free, so a check costs only the page text it reads.
 
 ### Option B — Google Gemini *(easiest)*
 
@@ -97,7 +96,7 @@ Any model id ending in **`:free`** costs exactly nothing. Two of them ship ready
 
 ![The Settings tab](docs/settings.png)
 
-Three providers, one key, your choice: **Ollama Cloud**, **Google Gemini** or **OpenRouter**. Whichever you save is the one that answers every check — the others sit idle with their keys kept, so switching back later is one click. If your chosen model is busy or over quota, the next one in your list takes over automatically. You don't get an error, you get an answer.
+Three providers, one key, your choice: **TypeSafe**, **Google Gemini** or **OpenRouter**. Whichever you save is the one that answers every check — the others sit idle with their keys kept, so switching back later is one click. If your chosen model is busy or over quota, the next one in your list takes over automatically. You don't get an error, you get an answer.
 
 **Never check these sites** is your privacy line. Anything listed here is never read, never sent, never judged. Your bank, your email, your company's internal tools. Subdomains are covered, so `bank.com` covers `login.bank.com`. These tabs show up as `PRIVATE` in the list, and that's all the extension will ever know about them.
 
@@ -117,11 +116,11 @@ A site on this list is never sent to the model at all — the clock is the whole
 
 ![The OpenRouter model picker](docs/openrouter.png)
 
-On Ollama Cloud and OpenRouter, the dropdown *is* your model list. Whatever's selected answers every check; everything else queues up behind it as a fallback for when that one's busy.
+On TypeSafe and OpenRouter, the dropdown *is* your model list. Whatever's selected answers every check; everything else queues up behind it as a fallback for when that one's busy.
 
 ![Adding a model](docs/add-model.png)
 
-Both catalogues churn constantly, so the list isn't a closed menu — pick **Add another model…**, paste an id from [ollama.com/library](https://ollama.com/library) or [openrouter.ai/models](https://openrouter.ai/models), and it becomes the model in use. The one you were using drops down to a fallback.
+Both catalogues churn constantly, so the list isn't a closed menu — pick **Add another model…**, paste an id from [docs.typesafe.ai/models](https://docs.typesafe.ai/models) or [openrouter.ai/models](https://openrouter.ai/models), and it becomes the model in use. The one you were using drops down to a fallback.
 
 Saving tests the id with a real request first, so a wrong one is caught right there rather than quietly failing every check for an hour.
 

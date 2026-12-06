@@ -177,6 +177,12 @@
         'and the thing you actually sat down to do will still be sitting there, untouched, when you look up.',
       buttons: [['keep', 'Keep it blocked', true], ['anyway', 'Waste it anyway', false]],
     },
+    spent: {
+      accent: '#f07070',
+      title: 'You have already exhausted the procrastination quota.',
+      body: 'Your 45 minutes of distraction for today are gone. This page stays blocked until midnight.',
+      buttons: [['close', 'Close this tab', true]],
+    },
   };
 
   const BTN_BASE =

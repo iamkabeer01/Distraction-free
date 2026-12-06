@@ -2,7 +2,7 @@ importScripts('shared.js');
 // shared.js: DEFAULT_SYSTEM_PROMPT, DEFAULT_MODEL, DEFAULT_CHECK_MINUTES, MAX_ATTEMPTS,
 //            TRANSIENT_STATUS, geminiEndpoint, fenceSafe, cacheKeyFor, parseSkipHosts, hostIsSkipped,
 //            quotaStep, timedHostFor, timedHostList, cappedMinutes, DEFAULT_QUOTA_MINUTES,
-//            QUOTA_LIMIT_MINUTES, COOLDOWN_MINUTES
+//            QUOTA_LIMIT_MINUTES, COOLDOWN_MINUTES, procrastinationStep, procrastinationSpent
 
 const RETRY_BACKOFF_MINUTES = [1, 2, 4, 8, 16]; // chrome.alarms will not fire faster than 1 minute
 const STALE_CHECK_MS = 90 * 1000; // a check still flagged running after this was killed with the service worker
@@ -62,9 +62,12 @@ async function isSkipped(url) {
 const UNBLOCKED_KEY = 'unblockedPages';
 const UNBLOCK_TTL_MS = 60 * 60 * 1000;
 
-async function getUnblocked() {
-  const stored = await chrome.storage.local.get(UNBLOCKED_KEY);
-  return stored[UNBLOCKED_KEY] || {};
+// passes the user forced through the warning; a subset of UNBLOCKED_KEY, same shape
+const WASTED_KEY = 'wastedPages';
+
+async function getUnblocked(key = UNBLOCKED_KEY) {
+  const stored = await chrome.storage.local.get(key);
+  return stored[key] || {};
 }
 
 // The same page identity that decided BLOCK is the one that gets the pass, so a scroll to
@@ -87,14 +90,14 @@ async function isUnblocked(url) {
   return passUntil((await getUnblocked())[unblockKey(url)]) > Date.now();
 }
 
-async function rememberUnblocked(url) {
-  const all = await getUnblocked();
+async function rememberUnblocked(url, key = UNBLOCKED_KEY) {
+  const all = await getUnblocked(key);
   const now = Date.now();
   for (const [page, until] of Object.entries(all)) {
     if (passUntil(until) <= now) delete all[page]; // lapsed and malformed passes both go
   }
   all[unblockKey(url)] = now + UNBLOCK_TTL_MS;
-  await chrome.storage.local.set({ [UNBLOCKED_KEY]: all });
+  await chrome.storage.local.set({ [key]: all });
 }
 
 // the hour is up: put the page back in the queue to be judged like it never happened
@@ -164,15 +167,20 @@ function updateTimed(mutate) {
 // that window really is focused. Asked of Chrome rather than of the page, because a
 // page that never gets a content script, or whose messages are dropped, would
 // otherwise be free - which is exactly how the first build let Instagram run forever.
-async function activeTimedSite(cfg) {
+async function focusedTab() {
   try {
     const win = await chrome.windows.getLastFocused();
     if (!win.focused) return null; // browser minimised or behind another app
     const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-    return tab?.url ? timedSiteFor(tab.url, cfg) : null;
+    return tab?.url ? tab : null;
   } catch {
     return null;
   }
+}
+
+async function activeTimedSite(cfg) {
+  const tab = await focusedTab();
+  return tab ? timedSiteFor(tab.url, cfg) : null;
 }
 
 // One tick of the whole ledger: fold the slice onto whichever site is being looked at,
@@ -210,6 +218,52 @@ async function tickQuota() {
   for (const name of reopened) {
     await paintSite(name, cfg, (id) => chrome.tabs.sendMessage(id, { type: 'pageChanged' }).catch(() => {}));
   }
+  await tickProcrastination(); // rides every driver of the timed clock
+}
+
+/* ── procrastination quota ─────────────────────────────────── */
+const PROCRASTINATION_KEY = 'procrastination';
+
+async function isWasted(url) {
+  return passUntil((await getUnblocked(WASTED_KEY))[unblockKey(url)]) > Date.now();
+}
+
+async function procrastinationIsSpent() {
+  const stored = await chrome.storage.local.get(PROCRASTINATION_KEY);
+  return procrastinationSpent(stored[PROCRASTINATION_KEY], Date.now());
+}
+
+async function tickProcrastination() {
+  const tab = await focusedTab();
+  const watching =
+    !!tab && (await getTracking())[tab.id]?.verdict === 'UNBLOCK' && (await isWasted(tab.url));
+  let spent = false;
+  await serialize(async () => {
+    const stored = await chrome.storage.local.get(PROCRASTINATION_KEY);
+    const next = procrastinationStep(stored[PROCRASTINATION_KEY], Date.now(), watching);
+    spent = procrastinationSpent(next, Date.now());
+    await chrome.storage.local.set({ [PROCRASTINATION_KEY]: next });
+  });
+  if (spent) await reblockWasted();
+}
+
+// the budget is gone: every forced page goes back behind the wall, passes and all
+async function reblockWasted() {
+  const wasted = await getUnblocked(WASTED_KEY);
+  if (!Object.keys(wasted).length) return;
+  const unblocked = await getUnblocked();
+  for (const page of Object.keys(wasted)) delete unblocked[page];
+  await chrome.storage.local.set({ [UNBLOCKED_KEY]: unblocked, [WASTED_KEY]: {} });
+  const ids = [];
+  await updateTracking((tracking) => {
+    for (const [id, entry] of Object.entries(tracking)) {
+      if (entry.verdict !== 'UNBLOCK' || !(unblockKey(entry.url) in wasted)) continue;
+      entry.verdict = 'BLOCK';
+      entry.distracted = true;
+      ids.push(Number(id));
+    }
+  });
+  for (const id of ids) showBlockOverlay(id, 'spent');
 }
 
 // every tab on the site, not only the one being looked at: the budget was the site's
@@ -479,7 +533,7 @@ async function getSystemPrompt() {
 async function getProviderConfig() {
   const stored = await chrome.storage.local.get([
     'provider', 'geminiApiKey', 'geminiModel', 'openrouterApiKey', 'openrouterModels',
-    'ollamaApiKey', 'ollamaModels',
+    'typesafeApiKey', 'typesafeModels',
   ]);
   const provider = normalizeProvider(stored.provider);
 
@@ -487,10 +541,10 @@ async function getProviderConfig() {
     return { provider, apiKey: stored.geminiApiKey || '', list: '', primary: stored.geminiModel || DEFAULT_MODEL };
   }
   // the two list-driven providers differ only in which keys they read
-  const ollama = provider === 'ollama';
-  const list = (ollama ? stored.ollamaModels : stored.openrouterModels) ||
-    (ollama ? DEFAULT_OLLAMA_MODELS : DEFAULT_OPENROUTER_MODELS);
-  const apiKey = (ollama ? stored.ollamaApiKey : stored.openrouterApiKey) || '';
+  const typesafe = provider === 'typesafe';
+  const list = (typesafe ? stored.typesafeModels : stored.openrouterModels) ||
+    (typesafe ? DEFAULT_TYPESAFE_MODELS : DEFAULT_OPENROUTER_MODELS);
+  const apiKey = (typesafe ? stored.typesafeApiKey : stored.openrouterApiKey) || '';
   return { provider, apiKey, list, primary: parseModelList(list)[0] || '' };
 }
 
@@ -638,7 +692,8 @@ async function startUnblock(tabId) {
   await new Promise((r) => setTimeout(r, RENDER_SETTLE_MS));
 
   if ((await unblockCheck(tabId)) === 'BLOCK') {
-    await showBlockOverlay(tabId, 'warning'); // your call, but not without hearing it
+    // your call, but not without hearing it - and not at all once today's budget is gone
+    await showBlockOverlay(tabId, (await procrastinationIsSpent()) ? 'spent' : 'warning');
     return;
   }
   await unblockTab(tabId);
@@ -661,7 +716,12 @@ async function waitForReady(tabId, timeoutMs = 6000) {
 
 // UNBLOCK is its own verdict, not a faked ALLOW: it stops every future check on this tab
 // the same way, while the list still says plainly that this one was your call, not the model's.
-async function unblockTab(tabId) {
+async function unblockTab(tabId, wasted = false) {
+  // the card is page-side, so a forged "anyway" after the budget is gone must still fail here
+  if (wasted && (await procrastinationIsSpent())) {
+    showBlockOverlay(tabId, 'spent');
+    return;
+  }
   let url = null;
   await updateTracking((tracking) => {
     const entry = tracking[tabId];
@@ -678,6 +738,7 @@ async function unblockTab(tabId) {
   chrome.alarms.clear(`check_${tabId}`);
   if (url) {
     await rememberUnblocked(url); // for the next hour, wherever this page is opened
+    if (wasted) await rememberUnblocked(url, WASTED_KEY); // and it spends the daily budget
     // the stale BLOCK must not outlive the pass, in this tab or any other
     try {
       cache.delete(cacheKeyFor(url));
@@ -686,6 +747,7 @@ async function unblockTab(tabId) {
     }
   }
   chrome.tabs.sendMessage(tabId, { type: 'pageChanged' }).catch(() => {}); // takes the overlay down
+  if (wasted) tickProcrastination(); // start the meter now, not at the next minute
 }
 
 async function seedExistingTabs() {
@@ -836,7 +898,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'closeTab' && sender.tab) chrome.tabs.remove(sender.tab.id);
   if (message.type === 'rearmAll') rearmAll();
   if (message.type === 'startUnblock') startUnblock(message.tabId); // from the popup
-  if (message.type === 'unblockConfirmed' && sender.tab) unblockTab(sender.tab.id); // from the card
+  if (message.type === 'unblockConfirmed' && sender.tab) unblockTab(sender.tab.id, true); // from the warning card
   if (message.type === 'quotaSync' && sender.tab?.url) {
     quotaStateFor(sender.tab.url).then(sendResponse); // the tab's url, not the page's claim
     return true; // answered asynchronously

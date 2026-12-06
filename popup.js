@@ -323,6 +323,16 @@ function paint() {
     }
   );
 
+  // folded forward to now, so the bar moves between the worker's minute ticks and empties at midnight
+  const usedMs = Math.min(PROCRASTINATION_MS, procrastinationStep(snap.procrastination, Date.now(), false).usedMs);
+  const usedMin = Math.floor(usedMs / 60000);
+  $('budgetUsed').style.width = `${(usedMs / PROCRASTINATION_MS) * 100}%`;
+  $('budgetHint').textContent =
+    usedMs >= PROCRASTINATION_MS
+      ? `all ${PROCRASTINATION_MINUTES} min used · back at midnight`
+      : `${usedMin} of ${PROCRASTINATION_MINUTES} min used`;
+  $('budgetMeter').setAttribute('aria-valuenow', usedMin);
+
   const judged = count.ALLOW + count.BLOCK;
   const privately = count.SKIP ? `, ${count.SKIP} private` : '';
   $('meterHint').textContent = checkable
@@ -408,7 +418,7 @@ async function refresh() {
   const [stored, tabs] = await Promise.all([
     chrome.storage.local.get([
       'tabTracking', 'distractedClosedCount', 'checkMinutes', 'unblockEnabled',
-      'provider', 'geminiApiKey', 'openrouterApiKey', 'ollamaApiKey',
+      'provider', 'geminiApiKey', 'openrouterApiKey', 'typesafeApiKey', 'procrastination',
     ]),
     chrome.tabs.query({}),
   ]);
@@ -416,6 +426,7 @@ async function refresh() {
     tracking: stored.tabTracking || {},
     tabs,
     closed: stored.distractedClosedCount || 0,
+    procrastination: stored.procrastination,
     minutes: clampMinutes(stored.checkMinutes),
     canUnblock: stored.unblockEnabled !== false, // absent means on
     // the alert is about the provider actually in use, not whichever key happens to exist
@@ -479,18 +490,18 @@ const promptInput = $('systemPrompt');
 promptInput.placeholder = DEFAULT_SYSTEM_PROMPT;
 
 /* ── the list providers ─────────────────────────────────────────────────────
-   Ollama Cloud and OpenRouter work the same way, so they share one widget: the
+   TypeSafe and OpenRouter work the same way, so they share one widget: the
    dropdown IS the list, whatever is selected routes every request, and the rest
    queue behind it as fallbacks. Both catalogues churn, so the last entry opens a
    dialog rather than pretending the shipped list is closed.                    */
 
 const ADD_NEW = '__add__';
 const LIST_PROVIDERS = {
-  ollama: {
-    select: $('ollamaModel'), count: $('ollamaCount'), keyInput: $('ollamaApiKey'),
-    known: OLLAMA_MODELS, fallback: DEFAULT_OLLAMA_MODELS,
-    keyName: 'ollamaApiKey', listName: 'ollamaModels',
-    catalogue: 'ollama.com/library', idPattern: '\\S+', // a plain model name, no vendor prefix
+  typesafe: {
+    select: $('typesafeModel'), count: $('typesafeCount'), keyInput: $('typesafeApiKey'),
+    known: TYPESAFE_MODELS, fallback: DEFAULT_TYPESAFE_MODELS,
+    keyName: 'typesafeApiKey', listName: 'typesafeModels',
+    catalogue: 'docs.typesafe.ai/models', idPattern: '\\S+', // a plain model id, no vendor prefix
   },
   openrouter: {
     select: $('openrouterModel'), count: $('orCount'), keyInput: orKeyInput,
@@ -514,7 +525,7 @@ for (const [name, p] of Object.entries(LIST_PROVIDERS)) {
       return;
     }
     addingFor = name;
-    $('modelDialogTitle').textContent = `Add an ${PROVIDERS[name]} model`;
+    $('modelDialogTitle').textContent = `Add a model from ${PROVIDERS[name]}`;
     $('newModelHelp').textContent =
       `Copy the id from ${p.catalogue}. It becomes the model in use; the one you had drops to a fallback.`;
     newModelId.pattern = p.idPattern;
@@ -710,7 +721,7 @@ quotaInput.addEventListener('change', () => {
 chrome.storage.local.get(
   [
     'provider', 'geminiApiKey', 'geminiModel', 'openrouterApiKey', 'openrouterModels',
-    'ollamaApiKey', 'ollamaModels', 'checkMinutes', 'systemPrompt', 'skipHosts', 'unblockEnabled',
+    'typesafeApiKey', 'typesafeModels', 'checkMinutes', 'systemPrompt', 'skipHosts', 'unblockEnabled',
     'timedEnabled', 'timedExtraHosts', 'quotaMinutes',
   ],
   (stored) => {
@@ -789,7 +800,8 @@ async function testKeyAndModel(prov, model, apiKey, withThinkingConfig = true) {
 
     let detail = text.slice(0, 160);
     try {
-      detail = JSON.parse(text).error.message.slice(0, 160);
+      const err = JSON.parse(text);
+      detail = (err.error?.message || err.detail?.message || detail).slice(0, 160); // Google/OpenRouter, TypeSafe
     } catch {
       // non-JSON error body
     }
@@ -857,7 +869,7 @@ saveBtn.addEventListener('click', async () => {
   saveBtn.disabled = false;
 });
 
-[apiKeyInput, orKeyInput, customModel].forEach((el) =>
+[apiKeyInput, LIST_PROVIDERS.typesafe.keyInput, orKeyInput, customModel].forEach((el) =>
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') saveBtn.click();
   })
