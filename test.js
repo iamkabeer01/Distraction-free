@@ -418,6 +418,7 @@ function worker() {
 
   return {
     world,
+    box,
     seed: (obj) => Object.assign(store, obj),
     wait: (ms) => (world.now += ms),
     tick: () => vm.runInContext('tickQuota()', box), // the watchdog's driver
@@ -425,6 +426,29 @@ function worker() {
     spent: () => Math.round((store.timedUsage?.['instagram.com']?.usedMs ?? 0) / 1000),
     shut: () => (store.timedUsage?.['instagram.com']?.blockedUntil ?? 0) > world.now,
   };
+}
+
+// Chrome fires no alarm under 30s, so the 15s default has to come off a timer, and moving
+// to another page has to cancel the old page's timer.
+{
+  const w = worker();
+  const timers = new Map();
+  let id = 0;
+  let alarm = null;
+  w.box.setTimeout = (fn, ms) => (timers.set(++id, ms), id);
+  w.box.clearTimeout = (t) => timers.delete(t);
+  w.box.chrome.alarms.create = (_name, opts) => (alarm = opts.delayInMinutes);
+  const go = (url) => vm.runInContext(`handleNavigation(7, '${url}', '')`, w.box);
+
+  await go('https://example.com/a');
+  await go('https://example.com/b');
+  assert.deepStrictEqual([...timers.values()], [15000], 'one live timer, at the default');
+  assert.strictEqual(alarm, 0.5, 'with an alarm Chrome will honour behind it');
+
+  w.seed({ checkSeconds: 90 });
+  await go('https://example.com/c');
+  assert.strictEqual(timers.size, 0, 'long waits need no timer');
+  assert.strictEqual(alarm, 1.5);
 }
 
 // The one that shipped broken: not a single content script alive, so nothing polls.

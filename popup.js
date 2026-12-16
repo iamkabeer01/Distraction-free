@@ -1,4 +1,4 @@
-// shared.js supplies DEFAULT_MODEL, DEFAULT_CHECK_MINUTES, MAX_ATTEMPTS, TRANSIENT_STATUS,
+// shared.js supplies DEFAULT_MODEL, DEFAULT_CHECK_SECONDS, MAX_ATTEMPTS, TRANSIENT_STATUS,
 // DEFAULT_SYSTEM_PROMPT, geminiEndpoint and parseSkipHosts.
 
 const $ = (id) => document.getElementById(id);
@@ -30,8 +30,8 @@ function formatDuration(totalSeconds) {
   return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
 }
 
-const clampMinutes = (value) =>
-  Math.min(120, Math.max(1, Math.round(Number(value) || DEFAULT_CHECK_MINUTES)));
+const clampSeconds = (value) =>
+  Math.min(7200, Math.max(1, Math.round(Number(value) || DEFAULT_CHECK_SECONDS)));
 
 /* ── theme ──────────────────────────────────────────────────────────────── */
 
@@ -89,7 +89,7 @@ let rowRefs = [];
 
 // Everything the monitor draws comes from this snapshot. It is refilled when storage
 // changes rather than polled, so the 1s tick only advances the live counters.
-let snap = { tracking: {}, tabs: [], closed: 0, minutes: DEFAULT_CHECK_MINUTES, hasKey: false, canUnblock: true };
+let snap = { tracking: {}, tabs: [], closed: 0, seconds: DEFAULT_CHECK_SECONDS, hasKey: false, canUnblock: true };
 
 $$('.chip').forEach((chip) =>
   chip.addEventListener('click', () => {
@@ -297,7 +297,7 @@ function paint() {
       entry,
       bucket: bucketOf(entry),
       openSecs: Math.floor((now - entry.openedAt) / 1000),
-      remaining: Math.max(0, Math.round(snap.minutes * 60) - sinceSecs),
+      remaining: Math.max(0, snap.seconds - sinceSecs),
     });
   }
 
@@ -355,14 +355,14 @@ function paint() {
   $('guardState').textContent = !snap.hasKey
     ? 'paused - no API key saved'
     : tracked.length
-    ? `watching ${tracked.length} tab${tracked.length === 1 ? '' : 's'} · checks after ${snap.minutes}m`
+    ? `watching ${tracked.length} tab${tracked.length === 1 ? '' : 's'} · checks after ${formatDuration(snap.seconds)}`
     : 'no trackable tabs open';
 
   // The settings read that first fills this box can be late, fail, or never fire, and nothing
   // else ever writes it - so it re-asserts itself from the snapshot that does arrive, except
   // while the field has focus, which means the user is mid-edit.
-  const minutesBox = $('quickMinutes');
-  if (document.activeElement !== minutesBox) minutesBox.value = snap.minutes;
+  const secondsBox = $('quickSeconds');
+  if (document.activeElement !== secondsBox) secondsBox.value = snap.seconds;
 
   const visible = tracked.filter((t) =>
     filter === 'all'
@@ -417,7 +417,7 @@ function paint() {
 async function refresh() {
   const [stored, tabs] = await Promise.all([
     chrome.storage.local.get([
-      'tabTracking', 'distractedClosedCount', 'checkMinutes', 'unblockEnabled',
+      'tabTracking', 'distractedClosedCount', 'checkSeconds', 'unblockEnabled',
       'provider', 'geminiApiKey', 'openrouterApiKey', 'typesafeApiKey', 'procrastination',
     ]),
     chrome.tabs.query({}),
@@ -427,7 +427,7 @@ async function refresh() {
     tabs,
     closed: stored.distractedClosedCount || 0,
     procrastination: stored.procrastination,
-    minutes: clampMinutes(stored.checkMinutes),
+    seconds: clampSeconds(stored.checkSeconds),
     canUnblock: stored.unblockEnabled !== false, // absent means on
     // the alert is about the provider actually in use, not whichever key happens to exist
     hasKey: !!stored[`${normalizeProvider(stored.provider)}ApiKey`],
@@ -447,23 +447,23 @@ setInterval(paint, 1000); // advances durations and countdowns only
 
 /* ── quick settings ─────────────────────────────────────────────────────── */
 
-const quickMinutes = $('quickMinutes');
+const quickSeconds = $('quickSeconds');
 let quickTimer = null;
-let savedMinutes = DEFAULT_CHECK_MINUTES;
+let savedSeconds = DEFAULT_CHECK_SECONDS;
 
-function commitMinutes() {
-  const minutes = clampMinutes(quickMinutes.value);
-  quickMinutes.value = minutes;
-  if (minutes === savedMinutes) return;
-  savedMinutes = minutes;
-  chrome.storage.local.set({ checkMinutes: minutes }, () => chrome.runtime.sendMessage({ type: 'rearmAll' }));
+function commitSeconds() {
+  const seconds = clampSeconds(quickSeconds.value);
+  quickSeconds.value = seconds;
+  if (seconds === savedSeconds) return;
+  savedSeconds = seconds;
+  chrome.storage.local.set({ checkSeconds: seconds }, () => chrome.runtime.sendMessage({ type: 'rearmAll' }));
 }
 
-quickMinutes.addEventListener('input', () => {
+quickSeconds.addEventListener('input', () => {
   clearTimeout(quickTimer);
-  quickTimer = setTimeout(commitMinutes, 900);
+  quickTimer = setTimeout(commitSeconds, 900);
 });
-quickMinutes.addEventListener('blur', commitMinutes);
+quickSeconds.addEventListener('blur', commitSeconds);
 
 const recheckBtn = $('recheckAll');
 recheckBtn.addEventListener('click', () => {
@@ -721,7 +721,7 @@ quotaInput.addEventListener('change', () => {
 chrome.storage.local.get(
   [
     'provider', 'geminiApiKey', 'geminiModel', 'openrouterApiKey', 'openrouterModels',
-    'typesafeApiKey', 'typesafeModels', 'checkMinutes', 'systemPrompt', 'skipHosts', 'unblockEnabled',
+    'typesafeApiKey', 'typesafeModels', 'checkSeconds', 'systemPrompt', 'skipHosts', 'unblockEnabled',
     'timedEnabled', 'timedExtraHosts', 'quotaMinutes',
   ],
   (stored) => {
@@ -734,8 +734,8 @@ chrome.storage.local.get(
       p.models = parseModelList(stored[p.listName] || p.fallback);
       renderModels(name, p.models[0]);
     }
-    savedMinutes = clampMinutes(stored.checkMinutes);
-    quickMinutes.value = savedMinutes;
+    savedSeconds = clampSeconds(stored.checkSeconds);
+    quickSeconds.value = savedSeconds;
     promptInput.value = stored.systemPrompt || '';
     skipInput.value = stored.skipHosts || '';
     timedToggle.checked = stored.timedEnabled !== false;

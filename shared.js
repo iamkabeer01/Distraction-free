@@ -1,7 +1,7 @@
 // Loaded by the service worker (importScripts) and the popup (<script src>).
 // Deliberately free of chrome.* calls so test.js can evaluate it under node.
 
-const DEFAULT_CHECK_MINUTES = 1;
+const DEFAULT_CHECK_SECONDS = 15;
 const MAX_ATTEMPTS = 5;
 const TRANSIENT_STATUS = new Set([429, 500, 502, 503, 504]);
 
@@ -238,8 +238,6 @@ const QUOTA_LIMIT_MINUTES = 10;
 // should not, so there is nothing to read from storage and nothing to type it into.
 const COOLDOWN_MINUTES = 60;
 
-// clampMinutes is already taken in popup.js, and a second top-level const of that name
-// would throw before a line of the popup ran
 const cappedMinutes = (value, fallback, limit) =>
   Math.min(limit, Math.max(1, Math.round(Number(value)) || fallback));
 

@@ -1,5 +1,5 @@
 importScripts('shared.js');
-// shared.js: DEFAULT_SYSTEM_PROMPT, DEFAULT_MODEL, DEFAULT_CHECK_MINUTES, MAX_ATTEMPTS,
+// shared.js: DEFAULT_SYSTEM_PROMPT, DEFAULT_MODEL, DEFAULT_CHECK_SECONDS, MAX_ATTEMPTS,
 //            TRANSIENT_STATUS, geminiEndpoint, fenceSafe, cacheKeyFor, parseSkipHosts, hostIsSkipped,
 //            quotaStep, timedHostFor, timedHostList, cappedMinutes, DEFAULT_QUOTA_MINUTES,
 //            QUOTA_LIMIT_MINUTES, COOLDOWN_MINUTES, procrastinationStep, procrastinationSpent
@@ -40,9 +40,9 @@ function serialize(fn) {
   return writeChain;
 }
 
-async function getCheckMinutes() {
-  const { checkMinutes } = await chrome.storage.local.get('checkMinutes');
-  return Number(checkMinutes) > 0 ? Number(checkMinutes) : DEFAULT_CHECK_MINUTES;
+async function getCheckSeconds() {
+  const { checkSeconds } = await chrome.storage.local.get('checkSeconds');
+  return Number(checkSeconds) > 0 ? Number(checkSeconds) : DEFAULT_CHECK_SECONDS;
 }
 
 async function isSkipped(url) {
@@ -300,14 +300,27 @@ async function preVerdictFor(url) {
   return null;
 }
 
-async function scheduleTabAlarm(tabId) {
-  chrome.alarms.create(`check_${tabId}`, { delayInMinutes: await getCheckMinutes() });
+// Chrome fires no alarm sooner than 30s, so shorter waits run on a timer. The alarm stays
+// behind it in case the worker dies first; checkTab ignores whichever comes second.
+const MIN_ALARM_SECONDS = 30;
+const checkTimers = new Map(); // tabId -> timer
+
+function scheduleCheck(tabId, seconds) {
+  clearTimeout(checkTimers.get(tabId)); // or the last page's timer would judge this one early
+  checkTimers.delete(tabId);
+  if (seconds < MIN_ALARM_SECONDS) {
+    checkTimers.set(tabId, setTimeout(() => {
+      checkTimers.delete(tabId);
+      checkTab(tabId);
+    }, seconds * 1000));
+  }
+  chrome.alarms.create(`check_${tabId}`, { delayInMinutes: Math.max(seconds, MIN_ALARM_SECONDS) / 60 });
 }
 
 // single entry point for "this tab now shows a different page" - full navigation or SPA nav
 async function handleNavigation(tabId, url, title) {
   if (!url || !url.startsWith('http')) return;
-  const minutes = await getCheckMinutes();
+  const seconds = await getCheckSeconds();
   const preVerdict = await preVerdictFor(url);
   let changed = false;
 
@@ -332,11 +345,11 @@ async function handleNavigation(tabId, url, title) {
       attempts: 0,
       checking: null,
       claim: null,
-      nextAttemptAt: preVerdict ? null : Date.now() + minutes * 60000,
+      nextAttemptAt: preVerdict ? null : Date.now() + seconds * 1000,
     };
   });
 
-  if (changed && !preVerdict) await scheduleTabAlarm(tabId); // restart the countdown for the new content
+  if (changed && !preVerdict) scheduleCheck(tabId, seconds); // restart the countdown for the new content
 }
 
 function sendMessageSafe(tabId, message, timeoutMs = 2000) {
@@ -474,7 +487,7 @@ async function recordFailure(tabId, error, claim) {
 // the per-tab alarm is one-shot: if the service worker dies mid-check, nothing would ever reschedule it
 async function watchdog() {
   const tracking = await getTracking();
-  const minutes = await getCheckMinutes();
+  const seconds = await getCheckSeconds();
   const unblocked = await getUnblocked();
   const now = Date.now();
   for (const [id, entry] of Object.entries(tracking)) {
@@ -485,7 +498,7 @@ async function watchdog() {
     }
     if (entry.verdict) continue;
     if (entry.checking && now - entry.checking < STALE_CHECK_MS) continue;
-    const dueAt = entry.nextAttemptAt || entry.currentUrlSince + minutes * 60000;
+    const dueAt = entry.nextAttemptAt || entry.currentUrlSince + seconds * 1000;
     if (dueAt <= now) checkTab(Number(id));
   }
 }
@@ -779,7 +792,7 @@ function scheduleDailyReset() {
 }
 
 async function dailyReset() {
-  // provider keys, models, checkMinutes, systemPrompt, skipHosts and the pages the user
+  // provider keys, models, checkSeconds, systemPrompt, skipHosts and the pages the user
   // unblocked are all intentionally left untouched
   await chrome.storage.local.set({ tabTracking: {}, distractedClosedCount: 0 });
   await seedExistingTabs(); // tabs still open need their tracking back
@@ -791,7 +804,7 @@ async function rearmAll() {
   for (const alarm of await chrome.alarms.getAll()) {
     if (alarm.name.startsWith('check_')) chrome.alarms.clear(alarm.name);
   }
-  const minutes = await getCheckMinutes();
+  const seconds = await getCheckSeconds();
   const tabs = await chrome.tabs.query({});
   const settled = new Map(); // tabId -> verdict that means "never ask the model"
   for (const tab of tabs) {
@@ -813,13 +826,13 @@ async function rearmAll() {
       entry.checking = null;
       entry.claim = null; // orphans any check still in flight under the old settings
       entry.distracted = false;
-      entry.nextAttemptAt = pre ? null : Date.now() + minutes * 60000;
+      entry.nextAttemptAt = pre ? null : Date.now() + seconds * 1000;
     }
   });
 
   for (const tab of tabs) {
     if (tab.url?.startsWith('http') && !settled.has(tab.id)) {
-      chrome.alarms.create(`check_${tab.id}`, { delayInMinutes: minutes });
+      scheduleCheck(tab.id, seconds);
     }
   }
 }

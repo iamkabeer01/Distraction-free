@@ -16,7 +16,7 @@ No blocklists to maintain. No "ban youtube.com" — because half of YouTube is a
 | --- | --- |
 | You maintain a list of banned sites | It reads the page and decides |
 | YouTube is all-or-nothing | A Rust talk passes. A movie theory doesn't. |
-| Blocks instantly, so you rage-disable it | Gives you a grace period — a minute by default |
+| Blocks instantly, so you rage-disable it | Gives you a grace period — 15 seconds by default |
 | Overriding means disabling the whole thing | One click buys you an hour on that page |
 | Sends your browsing to someone's server | Talks only to *your* AI key, and nothing else |
 
@@ -32,7 +32,7 @@ Click the icon and you see exactly where your attention went.
 
 - **Focused / Blocked / Closed today** — the score. "Closed today" counts every distracting tab you actually shut.
 - **Share of checked tabs** — one glance tells you what kind of session this has been.
-- **Check after … min** — the grace period. Land on a page and you get this long before anything judges you. Change it here, it applies instantly.
+- **Check after … sec** — the grace period. Land on a page and you get this long before anything judges you. Change it here, it applies instantly.
 - **Recheck all** — start the whole room over.
 - **The tab list** — every open tab with its verdict: `FOCUSED`, `BLOCKED`, `UNBLOCKED`, `PRIVATE`, or a countdown. Click any row to jump straight to that tab.
 - **Unblock** — on any blocked row. It's the escape hatch, and it argues back. See below.
@@ -159,7 +159,7 @@ Want shopping blocked too, because that's *your* time sink? Want the rules tight
 
 ## What actually happens, in plain terms
 
-1. You land on a page. A timer starts — one minute by default, and you can set it anywhere from 1 to 120.
+1. You land on a page. A timer starts — 15 seconds by default, and you can set it anywhere from 1 to 7200.
 2. If you're still there when it ends, the extension reads the page's **text**: title, headings, description, and the main body with navigation, sidebars, forms and footers stripped out. **No screenshots. No keystrokes. No history.**
 3. That text goes to your provider with your prompt, and comes back as one word: `ALLOW` or `BLOCK`.
 4. `ALLOW` → the tab is marked **FOCUSED** and left alone for good.
@@ -183,7 +183,7 @@ Every page is judged **once**. Navigate somewhere new and the clock starts fresh
 
 ## Everyday questions
 
-**Can I turn it off for a bit?** Bump **Check after** up to 120 minutes, or add the site to the never-check list. Or just don't click the button — the overlay is a stop sign, not a lock.
+**Can I turn it off for a bit?** Bump **Check after** up to 7200 seconds (two hours), or add the site to the never-check list. Or just don't click the button — the overlay is a stop sign, not a lock.
 
 **It blocked something I actually needed.** Hit **Unblock** on that row. If it isn't entertainment, it opens straight away and stays open for the next hour. If it's a page you'll keep coming back to, or a whole site, put it on the never-check list instead — that's permanent, and those pages are never even read.
 
@@ -191,7 +191,7 @@ Every page is judged **once**. Navigate somewhere new and the clock starts fresh
 
 **Will it block my music?** A tab you're not looking at is never checked, so background music keeps playing. If you're actually *on* the tab, add the site to the never-check list.
 
-**Does it slow my browsing down?** No. It reads a page once, about a minute after you land on it, and only for tabs you're actually looking at.
+**Does it slow my browsing down?** No. It reads a page once, about 15 seconds after you land on it, and only for tabs you're actually looking at.
 
 **Do I need to keep the folder?** Yes — Chrome loads the extension from that path every time it starts.
 

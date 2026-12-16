@@ -94,11 +94,11 @@
 
     <!-- quick settings: the controls that drive what this view does -->
     <div class="quickbar">
-      <label class="stepper-label" for="quickMinutes">Check after</label>
+      <label class="stepper-label" for="quickSeconds">Check after</label>
       <div class="stepper">
-        <input type="number" id="quickMinutes" min="1" max="120" step="1" inputmode="numeric"
-               aria-label="Minutes a page may stay open before it is checked">
-        <span class="stepper-unit">min</span>
+        <input type="number" id="quickSeconds" min="1" max="7200" step="1" inputmode="numeric"
+               aria-label="Seconds a page may stay open before it is checked">
+        <span class="stepper-unit">sec</span>
       </div>
       <button type="button" class="btn btn-ghost btn-sm" id="recheckAll">Recheck all</button>
     </div>
